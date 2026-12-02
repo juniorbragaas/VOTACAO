@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { CadastroPaginationBar } from '../components/CadastroPaginationBar';
 import { DialogConfig } from '../components/DialogModal';
 import { Jurado } from '../domain/types';
 import { juradoService } from '../services/database';
+import { exportarTabelaPdf, montarTabelaJuradosPdf } from '../services/pdfExporter';
 
 interface JuradosViewProps {
   showDialog: (config: DialogConfig) => void;
@@ -12,6 +14,7 @@ const REGISTROS_POR_PAGINA = 10;
 export const JuradosView: React.FC<JuradosViewProps> = ({ showDialog }) => {
   const [todos, setTodos] = useState<Jurado[]>([]);
   const [termo, setTermo] = useState('');
+  const [termoAplicado, setTermoAplicado] = useState('');
   const [paginaAtual, setPaginaAtual] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
@@ -23,6 +26,7 @@ export const JuradosView: React.FC<JuradosViewProps> = ({ showDialog }) => {
   const carregar = (filtro = '') => {
     const lista = juradoService.pesquisar(filtro);
     setTodos(lista);
+    setTermoAplicado(filtro.trim());
     setPaginaAtual(1);
     setSelectedId(null);
   };
@@ -102,6 +106,36 @@ export const JuradosView: React.FC<JuradosViewProps> = ({ showDialog }) => {
         }
       },
     });
+  };
+
+  const handleSalvarPdf = () => {
+    if (todos.length === 0) {
+      showDialog({
+        title: 'Aviso',
+        message: 'Não há jurados para salvar em PDF.',
+        type: 'info',
+      });
+      return;
+    }
+
+    try {
+      const tabela = montarTabelaJuradosPdf(todos);
+      const nomeArquivo = exportarTabelaPdf(tabela.columns, tabela.rows, tabela.titulo, {
+        columnStyles: tabela.columnStyles,
+        subtituloExtra: termoAplicado ? `Filtro: "${termoAplicado}"` : undefined,
+      });
+      showDialog({
+        title: 'Sucesso',
+        message: `Relatório PDF '${nomeArquivo}' gerado com sucesso.`,
+        type: 'info',
+      });
+    } catch (err) {
+      showDialog({
+        title: 'Erro',
+        message: `Erro ao salvar o relatório PDF: ${err instanceof Error ? err.message : String(err)}`,
+        type: 'error',
+      });
+    }
   };
 
   return (
@@ -203,28 +237,16 @@ export const JuradosView: React.FC<JuradosViewProps> = ({ showDialog }) => {
         </table>
       </div>
 
-      <div className="flex h-11 items-center justify-between border-t border-[#E2E8F0] bg-white px-4">
-        <button
-          type="button"
-          disabled={paginaSegura <= 1}
-          onClick={() => setPaginaAtual((p) => Math.max(1, p - 1))}
-          className="h-8 cursor-pointer rounded bg-[#F1F5F9] px-3.5 text-xs font-bold text-[#475569] hover:bg-[#E2E8F0] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          ◀ Anterior
-        </button>
-        <span className="text-xs text-[#475569]">
-          Página {paginaSegura} de {totalPaginas} • {primeiroReg}-{indiceFim} de {todos.length}{' '}
-          registros
-        </span>
-        <button
-          type="button"
-          disabled={paginaSegura >= totalPaginas}
-          onClick={() => setPaginaAtual((p) => Math.min(totalPaginas, p + 1))}
-          className="h-8 cursor-pointer rounded bg-[#F1F5F9] px-3.5 text-xs font-bold text-[#475569] hover:bg-[#E2E8F0] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Próxima ▶
-        </button>
-      </div>
+      <CadastroPaginationBar
+        paginaAtual={paginaSegura}
+        totalPaginas={totalPaginas}
+        primeiroRegistro={primeiroReg}
+        ultimoRegistro={indiceFim}
+        totalRegistros={todos.length}
+        onAnterior={() => setPaginaAtual((p) => Math.max(1, p - 1))}
+        onProxima={() => setPaginaAtual((p) => Math.min(totalPaginas, p + 1))}
+        onSalvarPdf={handleSalvarPdf}
+      />
 
       {modalAberto && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">

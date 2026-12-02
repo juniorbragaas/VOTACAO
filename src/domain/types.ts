@@ -7,6 +7,45 @@ export function formatarCategoria(categoria: CategoriaParticipante | number): st
   return Number(categoria) === CategoriaParticipante.Teen ? 'Teen' : 'Adulto';
 }
 
+export function calcularIdade(dataNascimento: string, dataReferencia: Date = new Date()): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dataNascimento.trim());
+  if (!match) {
+    throw new Error('A data de nascimento informada é inválida.');
+  }
+
+  const ano = Number(match[1]);
+  const mes = Number(match[2]);
+  const dia = Number(match[3]);
+
+  const dataTeste = new Date(ano, mes - 1, dia);
+  if (
+    dataTeste.getFullYear() !== ano ||
+    dataTeste.getMonth() !== mes - 1 ||
+    dataTeste.getDate() !== dia
+  ) {
+    throw new Error('A data de nascimento informada é inválida.');
+  }
+
+  const refAno = dataReferencia.getFullYear();
+  const refMes = dataReferencia.getMonth() + 1;
+  const refDia = dataReferencia.getDate();
+
+  let idade = refAno - ano;
+  if (refMes < mes || (refMes === mes && refDia < dia)) {
+    idade -= 1;
+  }
+
+  return idade;
+}
+
+export function calcularCategoriaPorNascimento(
+  dataNascimento: string,
+  dataReferencia: Date = new Date()
+): CategoriaParticipante {
+  const idade = calcularIdade(dataNascimento, dataReferencia);
+  return idade < 17 ? CategoriaParticipante.Teen : CategoriaParticipante.Adulto;
+}
+
 export interface Participante {
   Id: number;
   Nome: string;

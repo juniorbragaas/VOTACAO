@@ -1,5 +1,6 @@
 import {
   AvaliacaoNota,
+  calcularCategoriaPorNascimento,
   CategoriaParticipante,
   ConsultaSalva,
   Criterio,
@@ -167,8 +168,13 @@ export function loadDb(): DatabaseState {
   }
 }
 
+export const DB_CHANGED_EVENT = 'votacao:db-changed';
+
 export function saveDb(state: DatabaseState): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DB_CHANGED_EVENT));
+  }
 }
 
 function registrarAuditoria(db: DatabaseState, acao: string, detalhes: string): void {
@@ -203,20 +209,19 @@ export const participanteService = {
     return loadDb().Participantes.find((p) => p.Id === id);
   },
 
-  salvar(dto: { Id: number; Nome: string; DataNascimento: string; Categoria: CategoriaParticipante }): number {
+  salvar(dto: { Id: number; Nome: string; DataNascimento: string; Categoria?: CategoriaParticipante }): number {
     const nome = dto.Nome.trim();
     if (!nome) throw new Error('O nome do participante é obrigatório.');
     if (nome.length < 3) throw new Error('O nome deve conter pelo menos 3 caracteres.');
     if (!dto.DataNascimento) throw new Error('A data de nascimento é obrigatória.');
 
-    const hojeStr = new Date().toISOString().slice(0, 10);
+    const agora = new Date();
+    const hojeStr = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
     if (dto.DataNascimento > hojeStr) {
       throw new Error('A data de nascimento não pode ser uma data futura.');
     }
 
-    if (dto.Categoria !== CategoriaParticipante.Adulto && dto.Categoria !== CategoriaParticipante.Teen) {
-      throw new Error('A categoria informada é inválida. Use ADULTO ou TEEN.');
-    }
+    const categoriaCalculada = calcularCategoriaPorNascimento(dto.DataNascimento, agora);
 
     const db = loadDb();
     if (dto.Id === 0) {
@@ -225,7 +230,7 @@ export const participanteService = {
         Id: novoId,
         Nome: nome,
         DataNascimento: dto.DataNascimento,
-        Categoria: dto.Categoria,
+        Categoria: categoriaCalculada,
       });
       registrarAuditoria(db, 'INCLUSAO_PARTICIPANTE', `Participante ${nome} (ID: ${novoId}) cadastrado.`);
       saveDb(db);
@@ -237,7 +242,7 @@ export const participanteService = {
 
     existente.Nome = nome;
     existente.DataNascimento = dto.DataNascimento;
-    existente.Categoria = dto.Categoria;
+    existente.Categoria = categoriaCalculada;
     registrarAuditoria(db, 'ALTERACAO_PARTICIPANTE', `Participante ID: ${dto.Id} alterado.`);
     saveDb(db);
     return dto.Id;

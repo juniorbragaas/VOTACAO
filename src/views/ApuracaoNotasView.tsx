@@ -7,6 +7,7 @@ import {
   juradoService,
   participanteService,
 } from '../services/database';
+import { exportarTabelaPdf, montarPlanilhaManualNotasPdf } from '../services/pdfExporter';
 
 interface ApuracaoNotasViewProps {
   showDialog: (config: DialogConfig) => void;
@@ -19,6 +20,7 @@ export const ApuracaoNotasView: React.FC<ApuracaoNotasViewProps> = ({ showDialog
   const [juradoId, setJuradoId] = useState<number>(0);
   const [notas, setNotas] = useState<Record<string, string>>({});
   const [status, setStatus] = useState('Carregando jurados e critérios...');
+  const [modalManualAberto, setModalManualAberto] = useState(false);
 
   const carregarNotasJurado = (
     idJurado: number,
@@ -149,6 +151,53 @@ export const ApuracaoNotasView: React.FC<ApuracaoNotasViewProps> = ({ showDialog
     });
   };
 
+  const juradoSelecionado = jurados.find((j) => j.Id === juradoId) ?? null;
+
+  const handleLimparNotasNaTela = () => {
+    const emBranco: Record<string, string> = {};
+    for (const p of participantes) {
+      for (const c of criterios) {
+        emBranco[`${p.Id}_${c.Id}`] = '';
+      }
+    }
+    setNotas(emBranco);
+    setModalManualAberto(false);
+  };
+
+  const handleSalvarPdfManual = () => {
+    if (!participantes.length || !criterios.length) {
+      showDialog({
+        title: 'Aviso',
+        message: 'Não há participantes ou critérios cadastrados para gerar a planilha manual.',
+        type: 'info',
+      });
+      return;
+    }
+
+    try {
+      const planilha = montarPlanilhaManualNotasPdf(
+        juradoSelecionado?.Nome ?? '',
+        participantes,
+        criterios
+      );
+      const nomeArquivo = exportarTabelaPdf(planilha.columns, planilha.rows, planilha.titulo, {
+        columnStyles: planilha.columnStyles,
+        subtituloExtra: planilha.subtituloExtra,
+      });
+      showDialog({
+        title: 'Sucesso',
+        message: `Planilha manual '${nomeArquivo}' gerada com sucesso.`,
+        type: 'info',
+      });
+    } catch (err) {
+      showDialog({
+        title: 'Erro',
+        message: `Erro ao gerar o PDF: ${err instanceof Error ? err.message : String(err)}`,
+        type: 'error',
+      });
+    }
+  };
+
   return (
     <div className="flex h-full flex-col bg-[#F8FAFC]">
       {/* Header escuro */}
@@ -159,8 +208,11 @@ export const ApuracaoNotasView: React.FC<ApuracaoNotasViewProps> = ({ showDialog
 
       {/* Filtro de jurado */}
       <div className="flex flex-wrap items-center gap-3 border-b border-[#E2E8F0] bg-white px-5 py-4">
-        <label className="text-sm font-bold text-[#1E293B]">Selecione o jurado:</label>
+        <label htmlFor="select-jurado-apuracao" className="text-sm font-bold text-[#1E293B]">
+          Selecione o jurado:
+        </label>
         <select
+          id="select-jurado-apuracao"
           value={juradoId}
           onChange={(e) => handleTrocarJurado(Number(e.target.value))}
           className="h-9 w-full max-w-sm rounded border border-[#CBD5E1] bg-white px-3 text-sm text-[#1E293B] focus:border-[#2563EB] focus:outline-none"
@@ -175,6 +227,15 @@ export const ApuracaoNotasView: React.FC<ApuracaoNotasViewProps> = ({ showDialog
             ))
           )}
         </select>
+
+        <button
+          type="button"
+          disabled={!juradoId || participantes.length === 0 || criterios.length === 0}
+          onClick={() => setModalManualAberto(true)}
+          className="h-9 cursor-pointer rounded bg-[#2563EB] px-4 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Preenchimento Manual
+        </button>
       </div>
 
       {/* Grid editável */}
@@ -195,7 +256,7 @@ export const ApuracaoNotasView: React.FC<ApuracaoNotasViewProps> = ({ showDialog
                     key={c.Id}
                     className="min-w-[115px] border-r border-[#334155] px-3 py-2.5 text-center font-bold last:border-r-0"
                   >
-                    {c.Id} - {c.Nome}
+                    {c.Nome}
                   </th>
                 ))}
               </tr>
@@ -245,6 +306,89 @@ export const ApuracaoNotasView: React.FC<ApuracaoNotasViewProps> = ({ showDialog
           Salvar notas
         </button>
       </div>
+
+      {/* Modal de Preenchimento Manual de Notas */}
+      {modalManualAberto && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-manual-notas-titulo"
+        >
+          <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded border border-[#CBD5E1] bg-white shadow-xl">
+            <div className="flex items-center justify-between bg-[#1E293B] px-5 py-3.5">
+              <div>
+                <h3 id="modal-manual-notas-titulo" className="text-sm font-bold text-white">
+                  PREENCHIMENTO MANUAL DE NOTAS
+                </h3>
+                <p className="mt-0.5 text-xs text-[#CBD5E1]">
+                  Jurado: {juradoSelecionado?.Nome ?? '—'} • Planilha montada sem notas nos critérios
+                </p>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto p-4">
+              <table className="w-full border-collapse border border-[#CBD5E1] text-sm">
+                <thead>
+                  <tr className="bg-[#1E293B] text-white">
+                    <th className="min-w-[210px] border border-[#334155] px-3 py-2 text-left font-bold">
+                      Participante
+                    </th>
+                    {criterios.map((c) => (
+                      <th
+                        key={c.Id}
+                        className="min-w-[110px] border border-[#334155] px-3 py-2 text-center font-bold"
+                      >
+                        {c.Nome}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {participantes.map((p) => (
+                    <tr key={p.Id} className="even:bg-[#F8FAFC]">
+                      <td className="border border-[#CBD5E1] px-3 py-2.5 font-medium text-[#1E293B]">
+                        {p.Nome}
+                      </td>
+                      {criterios.map((c) => (
+                        <td
+                          key={c.Id}
+                          aria-label={`${p.Nome} - ${c.Nome}`}
+                          className="h-9 border border-[#CBD5E1] px-3 py-2 text-center text-[#94A3B8]"
+                        />
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3">
+              <button
+                type="button"
+                onClick={handleLimparNotasNaTela}
+                className="h-8 cursor-pointer rounded bg-[#475569] px-4 text-xs font-bold text-white hover:bg-[#334155]"
+              >
+                Limpar notas na tela
+              </button>
+              <button
+                type="button"
+                onClick={handleSalvarPdfManual}
+                className="h-8 cursor-pointer rounded bg-[#DC267F] px-4 text-xs font-bold text-white hover:bg-[#BE185D]"
+              >
+                Salvar PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalManualAberto(false)}
+                className="h-8 cursor-pointer rounded bg-[#94A3B8] px-4 text-xs font-bold text-white hover:bg-[#64748B]"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
