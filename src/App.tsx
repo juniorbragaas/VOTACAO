@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DialogConfig, DialogModal } from './components/DialogModal';
 import { possuiCadastrosMinimos, validarSenhaConsultas } from './domain/regrasSistema';
+import { descreverConexaoAtiva, loadConexaoConfig } from './services/conexaoConfig';
 import { DB_CHANGED_EVENT, loadDb } from './services/database';
 import { ApuracaoNotasView } from './views/ApuracaoNotasView';
 import { CadastradosView } from './views/CadastradosView';
@@ -29,10 +30,14 @@ export function App() {
   const [modalSenhaAberto, setModalSenhaAberto] = useState(false);
   const [senhaConsultas, setSenhaConsultas] = useState('');
   const [erroSenha, setErroSenha] = useState('');
+  const [conexaoDescricao, setConexaoDescricao] = useState<string>(() =>
+    descreverConexaoAtiva(loadConexaoConfig())
+  );
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const atualizarMenus = () => {
+      setConexaoDescricao(descreverConexaoAtiva(loadConexaoConfig()));
       const liberado = possuiCadastrosMinimos(loadDb());
       setMenusLiberados(liberado);
       if (!liberado) {
@@ -220,7 +225,7 @@ export function App() {
 
       {/* 4. RODAPÉ */}
       <footer className="flex h-[35px] shrink-0 items-center justify-center bg-[#1E293B] px-3 text-center text-xs text-[#94A3B8]">
-        © 2026 AVALIAÇÃO DE MODELOS – Todos os direitos reservados.&nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;Banco de Dados: Armazenamento Local Conectado
+        © 2026 AVALIAÇÃO DE MODELOS – Todos os direitos reservados.&nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;Banco de Dados: {conexaoDescricao}
       </footer>
 
       {modalSenhaAberto && (

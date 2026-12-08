@@ -1,6 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DialogConfig } from '../components/DialogModal';
 import { ConsultaSalva, SqlExecutionResult } from '../domain/types';
+import { baixarBackupBancoCompletoSql } from '../services/backupBancoCompleto';
+import { baixarBackupConsultasSql } from '../services/backupConsultas';
+import {
+  CONEXAO_LOCAL_PADRAO_STRING,
+  ConfiguracaoConexao,
+  descreverConexaoAtiva,
+  gerarModeloConnectionString,
+  loadConexaoConfig,
+  resetConexaoConfig,
+  saveConexaoConfig,
+  TipoConexaoBanco,
+  validarConfiguracaoConexao,
+} from '../services/conexaoConfig';
 import { consultasService } from '../services/database';
 import { exportarTabelaPdf } from '../services/pdfExporter';
 import { executarSql } from '../services/sqlEngine';
@@ -25,6 +38,15 @@ export const ResultadosSqlView: React.FC<ResultadosSqlViewProps> = ({ showDialog
   const [tituloResultado, setTituloResultado] = useState('Resultado');
   const [resultado, setResultado] = useState<SqlExecutionResult | null>(null);
   const [executando, setExecutando] = useState(false);
+
+  // Connection modal state
+  const [conexaoAtiva, setConexaoAtiva] = useState<ConfiguracaoConexao>(() => loadConexaoConfig());
+  const [modalConexaoAberto, setModalConexaoAberto] = useState(false);
+  const [tipoConexaoForm, setTipoConexaoForm] = useState<TipoConexaoBanco>('local');
+  const [caminhoMdbForm, setCaminhoMdbForm] = useState('');
+  const [stringConexaoForm, setStringConexaoForm] = useState('');
+  const [erroConexaoForm, setErroConexaoForm] = useState('');
+  const arquivoMdbInputRef = useRef<HTMLInputElement>(null);
 
   const carregarConsultas = (filtro = '', preserveSelectedId?: number | null) => {
     const lista = consultasService.pesquisar(filtro);
@@ -245,15 +267,133 @@ export const ResultadosSqlView: React.FC<ResultadosSqlViewProps> = ({ showDialog
     });
   };
 
+  const abrirModalConexao = () => {
+    const atual = loadConexaoConfig();
+    setConexaoAtiva(atual);
+    setTipoConexaoForm(atual.tipo);
+    setCaminhoMdbForm(atual.caminhoArquivoMdb || '');
+    setStringConexaoForm(
+      atual.connectionString || gerarModeloConnectionString(atual.tipo, atual.caminhoArquivoMdb || '')
+    );
+    setErroConexaoForm('');
+    setModalConexaoAberto(true);
+  };
+
+  const handleTrocarTipoConexao = (novoTipo: TipoConexaoBanco) => {
+    setTipoConexaoForm(novoTipo);
+    setErroConexaoForm('');
+    setStringConexaoForm(gerarModeloConnectionString(novoTipo, caminhoMdbForm));
+  };
+
+  const handleSelecionarArquivoMdb = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const arquivo = e.target.files?.[0];
+    if (!arquivo) return;
+    const caminho = arquivo.name;
+    setCaminhoMdbForm(caminho);
+    setStringConexaoForm(gerarModeloConnectionString('mdb', caminho));
+    setErroConexaoForm('');
+    e.target.value = '';
+  };
+
+  const handleSalvarConexao = (e: React.FormEvent) => {
+    e.preventDefault();
+    const validacao = validarConfiguracaoConexao(tipoConexaoForm, stringConexaoForm);
+    if (!validacao.valido) {
+      setErroConexaoForm(validacao.erro || 'Configuração de conexão inválida.');
+      return;
+    }
+
+    const salva = saveConexaoConfig(tipoConexaoForm, stringConexaoForm, caminhoMdbForm);
+    setConexaoAtiva(salva);
+    setModalConexaoAberto(false);
+    setErroConexaoForm('');
+    const descricao = descreverConexaoAtiva(salva);
+    setMensagem(`Conexão configurada: ${descricao}.`);
+    showDialog({
+      title: 'Conexão Salva',
+      message: `Configuração de banco de dados atualizada para: ${descricao}.`,
+      type: 'info',
+    });
+  };
+
+  const handleRestaurarConexaoLocal = () => {
+    const padrao = resetConexaoConfig();
+    setConexaoAtiva(padrao);
+    setModalConexaoAberto(false);
+    setErroConexaoForm('');
+    setMensagem('Conexão restaurada para o Armazenamento Local padrão.');
+    showDialog({
+      title: 'Conexão Restaurada',
+      message: 'Conexão restaurada para Armazenamento Local Conectado.',
+      type: 'info',
+    });
+  };
+
+  const handleBackupConsultas = () => {
+    const todasConsultas = consultasService.obterTodas();
+    if (todasConsultas.length === 0) {
+      showDialog({
+        title: 'Aviso',
+        message: 'Não há consultas criadas para gerar o arquivo de backup SQL.',
+        type: 'info',
+      });
+      return;
+    }
+
+    try {
+      const { arquivo, totalRegistros } = baixarBackupConsultasSql(todasConsultas);
+      setMensagem(
+        `Backup SQL "${arquivo}" gerado com ${totalRegistros.toLocaleString('pt-BR')} consulta(s).`
+      );
+      showDialog({
+        title: 'Backup Concluído',
+        message: `Arquivo '${arquivo}' gerado com ${totalRegistros} registro(s) da tabela Consultas.`,
+        type: 'info',
+      });
+    } catch (err) {
+      showDialog({
+        title: 'Erro no Backup',
+        message: `Erro ao gerar backup de consultas: ${err instanceof Error ? err.message : String(err)}`,
+        type: 'error',
+      });
+    }
+  };
+
+  const handleBackupBancoCompleto = () => {
+    try {
+      const { arquivo, resumo } = baixarBackupBancoCompletoSql();
+      setMensagem(
+        `Backup completo "${arquivo}" gerado com ${resumo.totalRegistros.toLocaleString('pt-BR')} registro(s) de todo o banco.`
+      );
+      showDialog({
+        title: 'Backup Completo Concluído',
+        message: `Arquivo '${arquivo}' gerado com ${resumo.totalRegistros} registro(s) (${resumo.participantes} participantes, ${resumo.jurados} jurados, ${resumo.criterios} critérios, ${resumo.votos} votos, ${resumo.auditoria} auditorias e ${resumo.consultas} consultas).`,
+        type: 'info',
+      });
+    } catch (err) {
+      showDialog({
+        title: 'Erro no Backup',
+        message: `Erro ao gerar backup completo do banco: ${err instanceof Error ? err.message : String(err)}`,
+        type: 'error',
+      });
+    }
+  };
+
   return (
     <div className="flex h-full flex-col bg-[#F8FAFC]">
       {/* Cabeçalho */}
-      <div className="bg-[#1E293B] px-5 py-3.5">
-        <h2 className="text-lg font-bold text-white">CONSULTAS SQL</h2>
-        <p className="mt-0.5 text-xs text-[#CBD5E1]">
-          Gerencie as consultas salvas e execute comandos SQL (incluindo subconsultas e JOINs) para
-          visualizar os resultados.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1E293B] px-5 py-3.5">
+        <div>
+          <h2 className="text-lg font-bold text-white">CONSULTAS SQL</h2>
+          <p className="mt-0.5 text-xs text-[#CBD5E1]">
+            Gerencie as consultas salvas e execute comandos SQL (incluindo subconsultas e JOINs) para
+            visualizar os resultados.
+          </p>
+        </div>
+        <div className="rounded border border-[#334155] bg-[#0F172A] px-3 py-1.5 text-xs text-[#E2E8F0]">
+          <span className="font-bold text-[#94A3B8]">Conexão: </span>
+          <span>{descreverConexaoAtiva(conexaoAtiva)}</span>
+        </div>
       </div>
 
       {/* Barra de ações */}
@@ -321,8 +461,29 @@ export const ResultadosSqlView: React.FC<ResultadosSqlViewProps> = ({ showDialog
         </button>
         <button
           type="button"
+          onClick={abrirModalConexao}
+          className="h-8 cursor-pointer rounded bg-[#4F46E5] px-3.5 text-xs font-bold text-white hover:bg-[#4338CA]"
+        >
+          Configurar Conexão
+        </button>
+        <button
+          type="button"
+          onClick={handleBackupConsultas}
+          className="h-8 cursor-pointer rounded bg-[#0D9488] px-3 text-xs font-bold text-white hover:bg-[#0F766E]"
+        >
+          Backup Consultas (.sql)
+        </button>
+        <button
+          type="button"
+          onClick={handleBackupBancoCompleto}
+          className="h-8 cursor-pointer rounded bg-[#0F766E] px-3 text-xs font-bold text-white hover:bg-[#115E59]"
+        >
+          Backup Completo (.sql)
+        </button>
+        <button
+          type="button"
           onClick={handleLimparBanco}
-          className="h-8 cursor-pointer rounded border border-[#991B1B] bg-[#B91C1C] px-3.5 text-xs font-bold text-white hover:bg-[#991B1B]"
+          className="h-8 cursor-pointer rounded border border-[#991B1B] bg-[#B91C1C] px-3 text-xs font-bold text-white hover:bg-[#991B1B]"
         >
           Limpar banco
         </button>
@@ -332,7 +493,7 @@ export const ResultadosSqlView: React.FC<ResultadosSqlViewProps> = ({ showDialog
             setTermo('');
             carregarConsultas('');
           }}
-          className="h-8 cursor-pointer rounded bg-[#64748B] px-3.5 text-xs font-bold text-white hover:bg-[#475569]"
+          className="h-8 cursor-pointer rounded bg-[#64748B] px-3 text-xs font-bold text-white hover:bg-[#475569]"
         >
           Recarregar
         </button>
@@ -555,6 +716,181 @@ export const ResultadosSqlView: React.FC<ResultadosSqlViewProps> = ({ showDialog
               >
                 Cancelar
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Configurar String de Conexão */}
+      {modalConexaoAberto && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-conexao-titulo"
+        >
+          <form
+            onSubmit={handleSalvarConexao}
+            className="w-full max-w-2xl rounded border border-[#CBD5E1] bg-[#F8FAFC] p-6 shadow-xl"
+          >
+            <h2 id="modal-conexao-titulo" className="text-base font-bold text-[#1E293B]">
+              CONFIGURAR CONEXÃO DO BANCO DE DADOS
+            </h2>
+            <p className="mt-1 text-xs text-[#475569]">
+              A configuração atual do sistema fica salva por padrão. Você pode mantê-la, configurar{' '}
+              <strong>SQL Server</strong> ou selecionar um <strong>arquivo .mdb local</strong>.
+            </p>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <label
+                  htmlFor="tipo-conexao-select"
+                  className="mb-1 block text-xs font-bold text-[#1E293B]"
+                >
+                  Tipo de Banco de Dados:
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    id="tipo-conexao-select"
+                    value={tipoConexaoForm}
+                    onChange={(e) =>
+                      handleTrocarTipoConexao(e.target.value as TipoConexaoBanco)
+                    }
+                    className="h-9 w-full max-w-xs rounded border border-[#CBD5E1] bg-white px-2.5 text-sm text-[#1E293B] focus:border-[#2563EB] focus:outline-none"
+                  >
+                    <option value="local">Armazenamento Local (Padrão Atual)</option>
+                    <option value="sqlserver">SQL Server</option>
+                    <option value="mdb">Arquivo .mdb Local (Access)</option>
+                  </select>
+
+                  {tipoConexaoForm === 'local' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStringConexaoForm(CONEXAO_LOCAL_PADRAO_STRING);
+                        setErroConexaoForm('');
+                      }}
+                      className="h-9 cursor-pointer rounded bg-[#475569] px-3 text-xs font-bold text-white hover:bg-[#334155]"
+                    >
+                      Preencher padrão atual
+                    </button>
+                  )}
+
+                  {tipoConexaoForm === 'sqlserver' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStringConexaoForm(gerarModeloConnectionString('sqlserver'));
+                        setErroConexaoForm('');
+                      }}
+                      className="h-9 cursor-pointer rounded bg-[#475569] px-3 text-xs font-bold text-white hover:bg-[#334155]"
+                    >
+                      Preencher modelo SQL Server
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {tipoConexaoForm === 'mdb' && (
+                <div>
+                  <label
+                    htmlFor="caminho-arquivo-mdb"
+                    className="mb-1 block text-xs font-bold text-[#1E293B]"
+                  >
+                    Caminho do Arquivo .mdb Local:
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="caminho-arquivo-mdb"
+                      type="text"
+                      value={caminhoMdbForm}
+                      onChange={(e) => {
+                        const novoCaminho = e.target.value;
+                        setCaminhoMdbForm(novoCaminho);
+                        setStringConexaoForm(gerarModeloConnectionString('mdb', novoCaminho));
+                        if (erroConexaoForm) setErroConexaoForm('');
+                      }}
+                      placeholder="Ex.: C:\Dados\Votacao.mdb"
+                      className="h-9 flex-1 rounded border border-[#CBD5E1] bg-white px-2.5 text-sm text-[#1E293B] focus:border-[#2563EB] focus:outline-none"
+                    />
+                    <input
+                      ref={arquivoMdbInputRef}
+                      type="file"
+                      accept=".mdb,.accdb"
+                      onChange={handleSelecionarArquivoMdb}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => arquivoMdbInputRef.current?.click()}
+                      className="h-9 cursor-pointer rounded bg-[#475569] px-3.5 text-xs font-bold text-white hover:bg-[#334155]"
+                    >
+                      Selecionar arquivo .mdb
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="string-conexao-input"
+                  className="mb-1 block text-xs font-bold text-[#1E293B]"
+                >
+                  String de Conexão:
+                </label>
+                <textarea
+                  id="string-conexao-input"
+                  rows={3}
+                  spellCheck={false}
+                  value={stringConexaoForm}
+                  onChange={(e) => {
+                    setStringConexaoForm(e.target.value);
+                    if (erroConexaoForm) setErroConexaoForm('');
+                  }}
+                  placeholder={
+                    tipoConexaoForm === 'local'
+                      ? CONEXAO_LOCAL_PADRAO_STRING
+                      : tipoConexaoForm === 'sqlserver'
+                        ? 'Server=localhost;Database=Votacao;User Id=sa;Password=...;'
+                        : 'Provider=Microsoft.ACE.OLEDB.12.0;Data Source=C:\\Dados\\Votacao.mdb;Persist Security Info=False;'
+                  }
+                  className="w-full rounded border border-[#CBD5E1] bg-white p-2.5 font-mono text-xs leading-relaxed text-[#1E293B] focus:border-[#2563EB] focus:outline-none"
+                />
+                {erroConexaoForm && (
+                  <p role="alert" className="mt-1.5 text-xs font-semibold text-[#DC2626]">
+                    {erroConexaoForm}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-2.5">
+              <button
+                type="button"
+                onClick={handleRestaurarConexaoLocal}
+                className="h-8 cursor-pointer rounded bg-[#64748B] px-3.5 text-xs font-bold text-white hover:bg-[#475569]"
+              >
+                Restaurar Padrão Local
+              </button>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="submit"
+                  className="h-8 w-32 cursor-pointer rounded bg-[#16A34A] text-xs font-bold text-white hover:bg-[#15803D]"
+                >
+                  Salvar Conexão
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalConexaoAberto(false);
+                    setErroConexaoForm('');
+                  }}
+                  className="h-8 w-28 cursor-pointer rounded bg-[#94A3B8] text-xs font-bold text-white hover:bg-[#64748B]"
+                >
+                  Cancelar
+                </button>
+              </div>
             </div>
           </form>
         </div>

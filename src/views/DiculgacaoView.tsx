@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { DialogConfig } from '../components/DialogModal';
 import { ConsultaSalva, SqlExecutionResult } from '../domain/types';
+import { baixarBackupBancoCompletoSql } from '../services/backupBancoCompleto';
 import { consultasService } from '../services/database';
 import { exportarTabelaPdf } from '../services/pdfExporter';
 import { executarSql } from '../services/sqlEngine';
@@ -104,6 +105,26 @@ export const DiculgacaoView: React.FC<DiculgacaoViewProps> = ({ showDialog }) =>
     }
   };
 
+  const handleBackupCompletoBanco = () => {
+    try {
+      const { arquivo, resumo } = baixarBackupBancoCompletoSql();
+      setMensagem(
+        `Backup completo "${arquivo}" gerado com ${resumo.totalRegistros.toLocaleString('pt-BR')} registro(s) no total.`
+      );
+      showDialog({
+        title: 'Backup Completo Concluído',
+        message: `Arquivo '${arquivo}' gerado com sucesso (${resumo.participantes} participantes, ${resumo.jurados} jurados, ${resumo.criterios} critérios, ${resumo.votos} votos, ${resumo.auditoria} auditorias e ${resumo.consultas} consultas).`,
+        type: 'info',
+      });
+    } catch (err) {
+      showDialog({
+        title: 'Erro no Backup',
+        message: `Erro ao gerar o backup completo do banco: ${err instanceof Error ? err.message : String(err)}`,
+        type: 'error',
+      });
+    }
+  };
+
   return (
     <div className="flex h-full flex-col bg-[#F8FAFC]">
       {/* Cabeçalho */}
@@ -150,6 +171,14 @@ export const DiculgacaoView: React.FC<DiculgacaoViewProps> = ({ showDialog }) =>
             className="h-9 cursor-pointer rounded bg-[#DC267F] px-5 text-xs font-bold text-white hover:bg-[#BE185D] disabled:cursor-not-allowed disabled:opacity-50"
           >
             Salvar PDF
+          </button>
+
+          <button
+            type="button"
+            onClick={handleBackupCompletoBanco}
+            className="h-9 cursor-pointer rounded bg-[#0D9488] px-5 text-xs font-bold text-white hover:bg-[#0F766E]"
+          >
+            Backup Completo do Banco
           </button>
         </div>
 
